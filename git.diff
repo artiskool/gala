@@ -1,0 +1,199 @@
+diff --git a/backend/src/modules/students/students-controller.js b/backend/src/modules/students/students-controller.js
+index 475af1e..3f42b86 100644
+--- a/backend/src/modules/students/students-controller.js
++++ b/backend/src/modules/students/students-controller.js
+@@ -1,29 +1,43 @@
+ const asyncHandler = require("express-async-handler");
+-const { getAllStudents, addNewStudent, getStudentDetail, setStudentStatus, updateStudent } = require("./students-service");
++const { getAllStudents, addNewStudent, getStudentDetail, setStudentStatus, updateStudent, deleteStudent } = require("./students-service");
+ 
+ const handleGetAllStudents = asyncHandler(async (req, res) => {
+-    //write your code
+-
++    const { name, className, section, roll } = req.query;
++    const students = await getAllStudents({ name, className, section, roll });
++    res.json({ students });
+ });
+ 
+ const handleAddStudent = asyncHandler(async (req, res) => {
+-    //write your code
+-
++    const payload = req.body;
++    const message = await addNewStudent(payload);
++    res.json(message);
+ });
+ 
+ const handleUpdateStudent = asyncHandler(async (req, res) => {
+-    //write your code
+-
++    const { id: userId } = req.params;
++    const payload = req.body;
++    const message = await updateStudent({ ...payload, userId });
++    res.json(message);
+ });
+ 
+ const handleGetStudentDetail = asyncHandler(async (req, res) => {
+-    //write your code
+-
++    const { id } = req.params;
++    const student = await getStudentDetail(id);
++    res.json(student);
+ });
+ 
+ const handleStudentStatus = asyncHandler(async (req, res) => {
+-    //write your code
++    const payload = req.body;
++    const { id: userId } = req.params;
++    const { id: reviewerId } = req.user;
++    const message = await setStudentStatus({ ...payload, userId, reviewerId });
++    res.json(message);
++});
+ 
++const handleDeleteStudent = asyncHandler(async (req, res) => {
++    const { id } = req.params;
++    const message = await deleteStudent(id);
++    res.json(message);
+ });
+ 
+ module.exports = {
+@@ -32,4 +46,5 @@ module.exports = {
+     handleAddStudent,
+     handleStudentStatus,
+     handleUpdateStudent,
++    handleDeleteStudent,
+ };
+diff --git a/backend/src/modules/students/students-repository.js b/backend/src/modules/students/students-repository.js
+index 1584373..9027c2e 100644
+--- a/backend/src/modules/students/students-repository.js
++++ b/backend/src/modules/students/students-repository.js
+@@ -111,11 +111,36 @@ const findStudentToUpdate = async (paylaod) => {
+     return rows;
+ }
+ 
++const deleteStudentById = async (id) => {
++    // Delete related records first due to foreign key constraints
++    // user_refresh_tokens has ON DELETE CASCADE, so it will be automatically deleted
++    await processDBRequest({ 
++        query: "DELETE FROM user_leave_policy WHERE user_id = $1", 
++        queryParams: [id] 
++    });
++    await processDBRequest({ 
++        query: "DELETE FROM user_leaves WHERE user_id = $1", 
++        queryParams: [id] 
++    });
++    
++    // Delete user_profile
++    await processDBRequest({ 
++        query: "DELETE FROM user_profiles WHERE user_id = $1", 
++        queryParams: [id] 
++    });
++    
++    // Finally delete the user (only if role_id = 3 for students)
++    const deleteUserQuery = "DELETE FROM users WHERE id = $1 AND role_id = 3";
++    const { rowCount } = await processDBRequest({ query: deleteUserQuery, queryParams: [id] });
++    return rowCount;
++}
++
+ module.exports = {
+     getRoleId,
+     findAllStudents,
+     addOrUpdateStudent,
+     findStudentDetail,
+     findStudentToSetStatus,
+-    findStudentToUpdate
++    findStudentToUpdate,
++    deleteStudentById
+ };
+diff --git a/backend/src/modules/students/students-service.js b/backend/src/modules/students/students-service.js
+index 9100dd7..5a1841f 100644
+--- a/backend/src/modules/students/students-service.js
++++ b/backend/src/modules/students/students-service.js
+@@ -1,5 +1,5 @@
+ const { ApiError, sendAccountVerificationEmail } = require("../../utils");
+-const { findAllStudents, findStudentDetail, findStudentToSetStatus, addOrUpdateStudent } = require("./students-repository");
++const { findAllStudents, findStudentDetail, findStudentToSetStatus, addOrUpdateStudent, deleteStudentById } = require("./students-repository");
+ const { findUserById } = require("../../shared/repository");
+ 
+ const checkStudentId = async (id) => {
+@@ -69,10 +69,22 @@ const setStudentStatus = async ({ userId, reviewerId, status }) => {
+     return { message: "Student status changed successfully" };
+ }
+ 
++const deleteStudent = async (id) => {
++    await checkStudentId(id);
++
++    const affectedRow = await deleteStudentById(id);
++    if (affectedRow <= 0) {
++        throw new ApiError(500, "Unable to delete student");
++    }
++
++    return { message: "Student deleted successfully" };
++}
++
+ module.exports = {
+     getAllStudents,
+     getStudentDetail,
+     addNewStudent,
+     setStudentStatus,
+     updateStudent,
++    deleteStudent,
+ };
+diff --git a/backend/src/modules/students/sudents-router.js b/backend/src/modules/students/sudents-router.js
+index fc8de20..dcb2efd 100644
+--- a/backend/src/modules/students/sudents-router.js
++++ b/backend/src/modules/students/sudents-router.js
+@@ -7,5 +7,6 @@ router.post("", studentController.handleAddStudent);
+ router.get("/:id", studentController.handleGetStudentDetail);
+ router.post("/:id/status", studentController.handleStudentStatus);
+ router.put("/:id", studentController.handleUpdateStudent);
++router.delete("/:id", studentController.handleDeleteStudent);
+ 
+ module.exports = { studentsRoutes: router };
+diff --git a/frontend/src/domains/notice/components/notice-form.tsx b/frontend/src/domains/notice/components/notice-form.tsx
+index cf9b0b5..62fec6b 100644
+--- a/frontend/src/domains/notice/components/notice-form.tsx
++++ b/frontend/src/domains/notice/components/notice-form.tsx
+@@ -86,7 +86,7 @@ export const NoticeForm: React.FC<Props> = ({
+         sx={{ marginTop: '20px' }}
+       />
+       <TextField
+-        {...register('content')}
++        {...register('description')}
+         error={Boolean(errors.description)}
+         helperText={errors.description?.message}
+         type='text'
+diff --git a/frontend/src/domains/notice/pages/add-notice-page.tsx b/frontend/src/domains/notice/pages/add-notice-page.tsx
+index e6df4bd..f465ff3 100644
+--- a/frontend/src/domains/notice/pages/add-notice-page.tsx
++++ b/frontend/src/domains/notice/pages/add-notice-page.tsx
+@@ -16,7 +16,7 @@ import { NoticeForm } from '../components';
+ 
+ const initialState: NoticeFormProps = {
+   title: '',
+-  content: '',
++  description: '',
+   status: 0,
+   recipientType: 'EV',
+   recipientRole: 0,
+diff --git a/seed_db/README.md b/seed_db/README.md
+index 4f6b762..b8ddd04 100644
+--- a/seed_db/README.md
++++ b/seed_db/README.md
+@@ -22,6 +22,8 @@ This directory contains the database schema and seed data for the Student Manage
+ 
+ ### Database Setup
+ ```bash
++createuser -s postgres
++
+ # Create database
+ createdb school_mgmt
+ 
+@@ -37,6 +39,8 @@ psql -d school_mgmt -c "SELECT COUNT(*) FROM users;"
+ 
+ ### Alternative Setup (with custom database name)
+ ```bash
++createuser -s postgres
++
+ # Create custom database
+ createdb my_school_db
+ 

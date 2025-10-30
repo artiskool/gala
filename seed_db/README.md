@@ -22,6 +22,8 @@ This directory contains the database schema and seed data for the Student Manage
 
 ### Database Setup
 ```bash
+createuser -s postgres
+
 # Create database
 createdb school_mgmt
 
@@ -37,6 +39,8 @@ psql -d school_mgmt -c "SELECT COUNT(*) FROM users;"
 
 ### Alternative Setup (with custom database name)
 ```bash
+createuser -s postgres
+
 # Create custom database
 createdb my_school_db
 

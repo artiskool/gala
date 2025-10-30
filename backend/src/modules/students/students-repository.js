@@ -111,11 +111,36 @@ const findStudentToUpdate = async (paylaod) => {
     return rows;
 }
 
+const deleteStudentById = async (id) => {
+    // Delete related records first due to foreign key constraints
+    // user_refresh_tokens has ON DELETE CASCADE, so it will be automatically deleted
+    await processDBRequest({ 
+        query: "DELETE FROM user_leave_policy WHERE user_id = $1", 
+        queryParams: [id] 
+    });
+    await processDBRequest({ 
+        query: "DELETE FROM user_leaves WHERE user_id = $1", 
+        queryParams: [id] 
+    });
+    
+    // Delete user_profile
+    await processDBRequest({ 
+        query: "DELETE FROM user_profiles WHERE user_id = $1", 
+        queryParams: [id] 
+    });
+    
+    // Finally delete the user (only if role_id = 3 for students)
+    const deleteUserQuery = "DELETE FROM users WHERE id = $1 AND role_id = 3";
+    const { rowCount } = await processDBRequest({ query: deleteUserQuery, queryParams: [id] });
+    return rowCount;
+}
+
 module.exports = {
     getRoleId,
     findAllStudents,
     addOrUpdateStudent,
     findStudentDetail,
     findStudentToSetStatus,
-    findStudentToUpdate
+    findStudentToUpdate,
+    deleteStudentById
 };
